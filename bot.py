@@ -22,6 +22,7 @@ from aiogram.types import (
     KeyboardButton,
     Message,
     ReplyKeyboardMarkup,
+    WebAppInfo,
 )
 
 import db
@@ -33,6 +34,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(
 # Paths and Config
 BOT_TOKEN = "9003885248:AAGRC7WY6iyr7AV9L0qgCyGLf5mBJo6cUDY"
 BOT_DIR = os.path.dirname(os.path.abspath(__file__))
+WEB_APP_URL = "https://almedicus-production.github.io/gistalogiya/"
 DATA_PATH = os.path.join(BOT_DIR, "bot_data.json")
 
 # APP_DIR for images: check local images folder first, fallback to ../histology-exam
@@ -398,11 +400,8 @@ def get_prep_kb(pid: int, mode: str, show_layers: bool, show_qa: bool, lang: str
     prev_id = total if pid <= 1 else pid - 1
     next_id = 1 if pid >= total else pid + 1
 
-    toggle_mode = "atlas" if mode == "micro" else "micro"
-    toggle_text = t("show_atlas", lang) if mode == "micro" else t("show_micro", lang)
-
     row1 = [
-        InlineKeyboardButton(text=toggle_text, callback_data=f"p_mode:{pid}:{toggle_mode}"),
+        InlineKeyboardButton(text="🖼 Rasmni ko'rish (Web)", web_app=WebAppInfo(url=WEB_APP_URL)),
         InlineKeyboardButton(text=f"📝 {t('show_layers', lang)}", callback_data=f"p_layers:{pid}"),
     ]
     row2 = [
@@ -414,7 +413,7 @@ def get_prep_kb(pid: int, mode: str, show_layers: bool, show_qa: bool, lang: str
         InlineKeyboardButton(text=t("next_btn", lang), callback_data=f"p_nav:{next_id}:{mode}"),
     ]
     row4 = [
-        InlineKeyboardButton(text=f"📑 {t('list_btn', lang)} (1-51)", callback_data="p_list:1"),
+        InlineKeyboardButton(text=f"📋 {t('list_btn', lang)} (1-51)", callback_data="p_list:1"),
     ]
     return InlineKeyboardMarkup(inline_keyboard=[row1, row2, row3, row4])
 
@@ -446,11 +445,7 @@ async def send_preparation(chat_id: int, pid: int, mode: str = "micro", lang: st
 
     kb = get_prep_kb(pid, mode, False, False, lang)
 
-    if os.path.exists(img_path):
-        photo = FSInputFile(img_path)
-        await bot.send_photo(chat_id, photo, caption=caption[:1020], reply_markup=kb, parse_mode=ParseMode.HTML)
-    else:
-        await bot.send_message(chat_id, caption, reply_markup=kb, parse_mode=ParseMode.HTML)
+    await bot.send_message(chat_id, caption, reply_markup=kb, parse_mode=ParseMode.HTML)
 
 # -------------------------------------------------------------
 # 4. SXEMALAR VA DIAGRAMMALAR (SCHEMES) - 83 TA
@@ -464,15 +459,16 @@ def get_scheme_kb(sid: int, show_answer: bool, lang: str) -> InlineKeyboardMarku
         text=t("hide_answer", lang) if show_answer else t("show_structures", lang),
         callback_data=f"s_ans:{sid}:{0 if show_answer else 1}",
     )
+    web_btn = InlineKeyboardButton(text="🖼 Sxemani ko'rish (Web)", web_app=WebAppInfo(url=WEB_APP_URL))
     nav_row = [
         InlineKeyboardButton(text=t("prev_btn", lang), callback_data=f"s_nav:{prev_id}"),
         InlineKeyboardButton(text=f"🎲 {t('random_btn', lang)}", callback_data="s_rand"),
         InlineKeyboardButton(text=t("next_btn", lang), callback_data=f"s_nav:{next_id}"),
     ]
     tools_row = [
-        InlineKeyboardButton(text=f"📑 {t('list_btn', lang)} (1-83)", callback_data="s_list:1"),
+        InlineKeyboardButton(text=f"📋 {t('list_btn', lang)} (1-83)", callback_data="s_list:1"),
     ]
-    return InlineKeyboardMarkup(inline_keyboard=[[ans_btn], nav_row, tools_row])
+    return InlineKeyboardMarkup(inline_keyboard=[[ans_btn, web_btn], nav_row, tools_row])
 
 async def send_scheme(chat_id: int, sid: int, show_answer: bool = False, lang: str = "uz"):
     s = SCHEMES.get(sid)
@@ -501,11 +497,7 @@ async def send_scheme(chat_id: int, sid: int, show_answer: bool = False, lang: s
     if not show_answer:
         caption += "\n💡 <i>Sxemadagi 1, 2, 3... raqamlarni aniqlang va javobni tekshirish uchun quyidagi tugmani bosing.</i>"
 
-    if os.path.exists(img_path):
-        photo = FSInputFile(img_path)
-        await bot.send_photo(chat_id, photo, caption=caption[:1020], reply_markup=kb, parse_mode=ParseMode.HTML)
-    else:
-        await bot.send_message(chat_id, caption, reply_markup=kb, parse_mode=ParseMode.HTML)
+    await bot.send_message(chat_id, caption, reply_markup=kb, parse_mode=ParseMode.HTML)
 
     if show_answer:
         ans = s.get("answer_uz_clean") if lang == "uz" else s.get("answer_cyr_clean")
