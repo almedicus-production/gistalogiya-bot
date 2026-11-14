@@ -32,6 +32,8 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(
 
 # Paths and Config
 BOT_TOKEN = "9003885248:AAGRC7WY6iyr7AV9L0qgCyGLf5mBJo6cUDY"
+ADMIN_ID = 8007230026  # Muhammadali (@xazratkulovvm)
+PENDING_FIX = {}  # In-memory session state for user corrections
 BOT_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_PATH = os.path.join(BOT_DIR, "bot_data.json")
 
@@ -991,21 +993,76 @@ async def keep_awake_task():
 async def main():
     logging.info("Starting Gistologiya Telegram Bot (@Gistalogiya_bot)...")
 
-    # Optional dummy HTTP server for Render / Cloud Web Service health checks
+    # Optional HTTP server for Render / Cloud Web Service health checks and API
     port = os.environ.get("PORT")
     if port:
         try:
             from aiohttp import web
             async def ping(request):
-                return web.Response(text="Gistologiya Bot is healthy and running!")
+                return web.json_response(
+                    {"status": "ok", "version": "v1.4", "service": "Gistalogiya Bot and Corrections API"},
+                    headers={"Access-Control-Allow-Origin": "*"}
+                )
+
+            async def api_correction_options(request):
+                return web.Response(
+                    headers={
+                        "Access-Control-Allow-Origin": "*",
+                        "Access-Control-Allow-Methods": "POST, OPTIONS",
+                        "Access-Control-Allow-Headers": "Content-Type",
+                    }
+                )
+
+            async def api_correction_post(request):
+                headers = {"Access-Control-Allow-Origin": "*"}
+                try:
+                    body = await request.json()
+                    user_name = body.get("user_name", "Ustoz / Web foydalanuvchisi")
+                    item_type = body.get("item_type", "Savol")
+                    item_id = int(body.get("item_id", 0))
+                    item_title = body.get("item_title", "")
+                    text = (body.get("text") or "").strip()
+
+                    if not text:
+                        return web.json_response({"ok": False, "error": "Matn bo'sh"}, status=400, headers=headers)
+
+                    db.add_correction(
+                        user_id=0,
+                        user_name=user_name,
+                        item_type=item_type,
+                        item_id=item_id,
+                        item_title=item_title,
+                        text=text
+                    )
+
+                    try:
+                        admin_msg = (
+                            f"🌐 <b>PLATFORMA SAYTDAN YANGI TUZATISH!</b>\n\n"
+                            f"📌 <b>Bo'lim:</b> {item_type} #{item_id}\n"
+                            f"🏷 <b>Mavzu:</b> {item_title}\n"
+                            f"👤 <b>Kimdan:</b> {user_name}\n\n"
+                            f"📝 <b>Taklif qilingan to'g'ri javob:</b>\n{text}"
+                        )
+                        await bot.send_message(ADMIN_ID, admin_msg, parse_mode=ParseMode.HTML)
+                    except Exception as ex:
+                        logging.warning(f"Could not notify admin from web: {ex}")
+
+                    return web.json_response({"ok": True, "message": "Qabul qilindi"}, headers=headers)
+                except Exception as e:
+                    logging.error(f"Error handling api correction: {e}")
+                    return web.json_response({"ok": False, "error": str(e)}, status=500, headers=headers)
+
             app = web.Application()
             app.router.add_get("/", ping)
             app.router.add_get("/health", ping)
+            app.router.add_options("/api/correction", api_correction_options)
+            app.router.add_post("/api/correction", api_correction_post)
+
             runner = web.AppRunner(app)
             await runner.setup()
             site = web.TCPSite(runner, "0.0.0.0", int(port))
             await site.start()
-            logging.info(f"Health check server started on port {port}")
+            logging.info(f"Health check and API server started on port {port}")
             # Start background keep-awake self-ping
             asyncio.create_task(keep_awake_task())
         except Exception as e:
