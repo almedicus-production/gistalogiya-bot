@@ -261,6 +261,10 @@ def get_question_kb(qid: int, show_answer: bool, lang: str) -> InlineKeyboardMar
         text=t("hide_answer", lang) if show_answer else t("show_answer", lang),
         callback_data=f"q_ans:{qid}:{0 if show_answer else 1}",
     )
+    fix_btn = InlineKeyboardButton(
+        text="✏️ Javobni to'g'rilash",
+        callback_data=f"fix:q:{qid}",
+    )
     nav_row = [
         InlineKeyboardButton(text=t("prev_btn", lang), callback_data=f"q_nav:{prev_id}"),
         InlineKeyboardButton(text=f"🎲 {t('random_btn', lang)}", callback_data="q_rand"),
@@ -269,7 +273,7 @@ def get_question_kb(qid: int, show_answer: bool, lang: str) -> InlineKeyboardMar
     tools_row = [
         InlineKeyboardButton(text=f"📑 {t('list_btn', lang)} (1-111)", callback_data="q_list:1"),
     ]
-    return InlineKeyboardMarkup(inline_keyboard=[[ans_btn], nav_row, tools_row])
+    return InlineKeyboardMarkup(inline_keyboard=[[ans_btn, fix_btn], nav_row, tools_row])
 
 async def send_question(chat_id: int, qid: int, show_answer: bool = False, message_to_edit: Message = None, lang: str = "uz"):
     q = QUESTIONS.get(qid)
@@ -331,6 +335,10 @@ def get_case_kb(cid: int, show_solution: bool, lang: str) -> InlineKeyboardMarku
         text=t("hide_answer", lang) if show_solution else t("show_solution", lang),
         callback_data=f"c_sol:{cid}:{0 if show_solution else 1}",
     )
+    fix_btn = InlineKeyboardButton(
+        text="✏️ Javobni to'g'rilash",
+        callback_data=f"fix:c:{cid}",
+    )
     nav_row = [
         InlineKeyboardButton(text=t("prev_btn", lang), callback_data=f"c_nav:{prev_id}"),
         InlineKeyboardButton(text=f"🎲 {t('random_btn', lang)}", callback_data="c_rand"),
@@ -339,7 +347,7 @@ def get_case_kb(cid: int, show_solution: bool, lang: str) -> InlineKeyboardMarku
     tools_row = [
         InlineKeyboardButton(text=f"📑 {t('list_btn', lang)} (1-85)", callback_data="c_list:1"),
     ]
-    return InlineKeyboardMarkup(inline_keyboard=[[sol_btn], nav_row, tools_row])
+    return InlineKeyboardMarkup(inline_keyboard=[[sol_btn, fix_btn], nav_row, tools_row])
 
 async def send_case(chat_id: int, cid: int, show_solution: bool = False, message_to_edit: Message = None, lang: str = "uz"):
     c = CASES.get(cid)
@@ -407,6 +415,7 @@ def get_prep_kb(pid: int, mode: str, show_layers: bool, show_qa: bool, lang: str
     ]
     row2 = [
         InlineKeyboardButton(text=f"❓ {t('show_exam_qa', lang)}", callback_data=f"p_qa:{pid}"),
+        InlineKeyboardButton(text="✏️ To'g'rilash", callback_data=f"fix:p:{pid}"),
         InlineKeyboardButton(text=f"🎲 {t('random_btn', lang)}", callback_data="p_rand"),
     ]
     row3 = [
@@ -464,6 +473,10 @@ def get_scheme_kb(sid: int, show_answer: bool, lang: str) -> InlineKeyboardMarku
         text=t("hide_answer", lang) if show_answer else t("show_structures", lang),
         callback_data=f"s_ans:{sid}:{0 if show_answer else 1}",
     )
+    fix_btn = InlineKeyboardButton(
+        text="✏️ Javobni to'g'rilash",
+        callback_data=f"fix:s:{sid}",
+    )
     nav_row = [
         InlineKeyboardButton(text=t("prev_btn", lang), callback_data=f"s_nav:{prev_id}"),
         InlineKeyboardButton(text=f"🎲 {t('random_btn', lang)}", callback_data="s_rand"),
@@ -472,7 +485,7 @@ def get_scheme_kb(sid: int, show_answer: bool, lang: str) -> InlineKeyboardMarku
     tools_row = [
         InlineKeyboardButton(text=f"📑 {t('list_btn', lang)} (1-83)", callback_data="s_list:1"),
     ]
-    return InlineKeyboardMarkup(inline_keyboard=[[ans_btn], nav_row, tools_row])
+    return InlineKeyboardMarkup(inline_keyboard=[[ans_btn, fix_btn], nav_row, tools_row])
 
 async def send_scheme(chat_id: int, sid: int, show_answer: bool = False, lang: str = "uz"):
     s = SCHEMES.get(sid)
@@ -584,6 +597,40 @@ async def handle_callbacks(callback: CallbackQuery):
                 t("welcome", new_lang),
                 reply_markup=get_main_menu(new_lang),
                 parse_mode=ParseMode.HTML,
+            )
+            return
+
+        # Fix / Correction callback
+        if data.startswith("fix:"):
+            parts = data.split(":")
+            itype = parts[1]
+            iid = int(parts[2])
+            type_names = {'q': "Nazariy savol", 'c': "Vaziyatli masala", 'p': "Preparat", 's': "Sxema"}
+            tname = type_names.get(itype, "Savol")
+
+            title = ""
+            if itype == 'q':
+                title = QUESTIONS.get(iid, {}).get("question_uz") or QUESTIONS.get(iid, {}).get("question", "")
+            elif itype == 'c':
+                title = CASES.get(iid, {}).get("title_uz") or CASES.get(iid, {}).get("title", "")
+            elif itype == 'p':
+                title = PREPARATIONS.get(iid, {}).get("name", "")
+            elif itype == 's':
+                title = SCHEMES.get(iid, {}).get("title_uz") or SCHEMES.get(iid, {}).get("title", "")
+
+            PENDING_FIX[user_id] = {
+                'type': itype,
+                'type_name': tname,
+                'id': iid,
+                'title': title[:120]
+            }
+            await callback.answer()
+            await callback.message.answer(
+                f"✏️ <b>{tname} #{iid} uchun to'g'rilash kiritish:</b>\n\n"
+                f"📌 <i>{title[:200]}</i>\n\n"
+                f"Iltimos, ushbu savol uchun <b>to'g'ri deb hisoblagan javobingizni yoki ustoz izohini</b> xabar sifatida yozib yuboring:\n\n"
+                f"<i>(Bekor qilish uchun /cancel deb yozing)</i>",
+                parse_mode=ParseMode.HTML
             )
             return
 
@@ -785,11 +832,68 @@ async def show_list_page(message: Message, item_type: str, page: int, total_item
 # -------------------------------------------------------------
 # 8. TEXT SEARCH HANDLER
 # -------------------------------------------------------------
+@dp.message(Command("cancel"))
+async def cmd_cancel(message: Message):
+    if message.from_user.id in PENDING_FIX:
+        del PENDING_FIX[message.from_user.id]
+        await message.answer("❌ Tahrirlash bekor qilindi.")
+    else:
+        await message.answer("Bekor qilinadigan amal yo'q.")
+
+@dp.message(Command("corrections", "tahrirlar", "tuzatishlar"))
+async def cmd_corrections(message: Message):
+    rows = db.get_corrections(limit=10)
+    if not rows:
+        await message.answer("📭 Hozircha hech qanday tuzatishlar kelib tushmagan.")
+        return
+    text = "📋 <b>Oxirgi kelib tushgan tahrirlar (10 ta):</b>\n\n"
+    for r in rows:
+        cid, uid, uname, itype, iid, ititle, ctext, dt = r
+        text += f"🔹 <b>#{cid}. {itype} #{iid}</b> ({uname})\n"
+        text += f"<i>\"{ctext[:120]}...\"</i>\n📅 {dt}\n\n"
+    await message.answer(text, parse_mode=ParseMode.HTML)
+
 @dp.message()
 async def handle_search_query(message: Message):
     text = (message.text or "").strip()
     if not text or text.startswith("/"):
         return
+
+    user_id = message.from_user.id
+    if user_id in PENDING_FIX:
+        data = PENDING_FIX.pop(user_id)
+        user_name = f"{message.from_user.first_name or ''} {message.from_user.last_name or ''}".strip()
+        if message.from_user.username:
+            user_name += f" (@{message.from_user.username})"
+
+        db.add_correction(
+            user_id=user_id,
+            user_name=user_name,
+            item_type=data['type_name'],
+            item_id=data['id'],
+            item_title=data['title'],
+            text=text
+        )
+
+        await message.answer(
+            "✅ <b>Katta rahmat!</b> Siz kiritgan to'g'rilash muvaffaqiyatli qabul qilindi va adminga yuborildi.\n"
+            "Tez orada ko'rib chiqilib, platformada yangilanadi.",
+            parse_mode=ParseMode.HTML
+        )
+
+        try:
+            admin_msg = (
+                f"🔔 <b>YANGI TUZATISH / USTOZ TAHRIRI!</b>\n\n"
+                f"📌 <b>Bo'lim:</b> {data['type_name']} #{data['id']}\n"
+                f"🏷 <b>Mavzu:</b> {data['title']}\n"
+                f"👤 <b>Kimdan:</b> {user_name} (ID: <code>{user_id}</code>)\n\n"
+                f"📝 <b>Taklif qilingan to'g'ri javob:</b>\n{text}"
+            )
+            await bot.send_message(ADMIN_ID, admin_msg, parse_mode=ParseMode.HTML)
+        except Exception as e:
+            logging.warning(f"Could not notify admin: {e}")
+        return
+
 
     lang = db.get_user_lang(message.from_user.id)
     query = text.lower()

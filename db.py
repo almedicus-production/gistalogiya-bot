@@ -15,6 +15,19 @@ def init_db():
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """)
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS corrections (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER,
+            user_name TEXT,
+            item_type TEXT,
+            item_id INTEGER,
+            item_title TEXT,
+            correction_text TEXT,
+            status TEXT DEFAULT 'pending',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
     conn.commit()
     conn.close()
 
@@ -55,3 +68,25 @@ def get_stats() -> dict:
         "by_lang": by_lang,
         "today": today_users
     }
+
+
+def add_correction(user_id: int, user_name: str, item_type: str, item_id: int, item_title: str, text: str):
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+    cur.execute("""
+        INSERT INTO corrections (user_id, user_name, item_type, item_id, item_title, correction_text)
+        VALUES (?, ?, ?, ?, ?, ?)
+    """, (user_id, user_name, item_type, item_id, item_title, text))
+    conn.commit()
+    conn.close()
+
+def get_corrections(limit: int = 15) -> list:
+    conn = sqlite3.connect(DB_PATH)
+    cur = conn.cursor()
+    cur.execute("""
+        SELECT id, user_id, user_name, item_type, item_id, item_title, correction_text, created_at
+        FROM corrections ORDER BY id DESC LIMIT ?
+    """, (limit,))
+    rows = cur.fetchall()
+    conn.close()
+    return rows
