@@ -56,6 +56,7 @@ class Storage:
         self.url = (os.getenv("SUPABASE_URL") or "").strip().rstrip("/")
         self.key = (os.getenv("SUPABASE_SERVICE_KEY") or "").strip()
         self.remote = bool(self.url and self.key)
+        self.load_error = ""
         self._local_file = os.path.join(base_dir, "histo_local.json")
         self._users: dict[str, dict] = {}
         self._settings: dict[str, object] = {}
@@ -130,7 +131,7 @@ class Storage:
             self._corrections = data.get("corrections", [])
             return
         last = None
-        for attempt in range(1, 6):
+        for attempt in range(1, 4):
             try:
                 users = await self._select_all(T_USERS, "telegram_id")
                 settings = await self._select_all(T_SETTINGS, "key")
@@ -140,11 +141,14 @@ class Storage:
                 return
             except Exception as exc:
                 last = exc
-                logger.warning(f"Supabase load attempt {attempt}/5 failed: {exc}")
-                await asyncio.sleep(min(2 ** attempt, 30))
-        raise StorageError(
+                logger.warning(f"Supabase load attempt {attempt}/3 failed: {exc}")
+                await asyncio.sleep(2 * attempt)
+        # Keep the bot answering: fall back to the local file and tell the admin (see load_error).
+        self.load_error = str(last)[:300]
+        self.remote = False
+        logger.error(
             f"Could not load data from Supabase ({last}). Check SUPABASE_URL / SUPABASE_SERVICE_KEY "
-            "and that supabase_schema.sql has been run."
+            "and that supabase_schema.sql has been run. Running on the local file for now."
         )
 
     async def close(self):

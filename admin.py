@@ -638,6 +638,11 @@ class Admin:
         async def cmd_admin(message: Message):
             await message.answer(self.panel_text(), reply_markup=self.panel_kb(), parse_mode=ParseMode.HTML)
 
+        @dp.message(Command("admin", "panel"))
+        async def cmd_admin_denied(message: Message):
+            await message.answer(f"⛔ Bu buyruq faqat admin uchun.\nSizning ID: <code>{message.from_user.id}</code>",
+                                 parse_mode=ParseMode.HTML)
+
         @dp.callback_query(F.data.startswith("adm:"))
         async def cb_panel(callback: CallbackQuery):
             if not self.is_admin(callback.from_user.id):

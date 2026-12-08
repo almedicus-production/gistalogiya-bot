@@ -984,7 +984,22 @@ async def keep_awake_task():
 
 async def main():
     logging.info("Starting Gistologiya Telegram Bot (@Gistalogiya_bot)...")
-    await store.load()
+    try:
+        await store.load()
+    except Exception as e:
+        store.remote = False
+        store.load_error = str(e)[:300]
+        logging.error(f"Storage load failed, using the local file: {e}")
+    if store.load_error:
+        try:
+            await bot.send_message(
+                ADMIN_ID,
+                "⚠️ Bot ishga tushdi, lekin Supabase'ga ulanib bo'lmadi: ma'lumotlar vaqtincha lokal "
+                "saqlanmoqda va qayta deployda yo'qoladi.\n\nSabab: " + store.load_error +
+                "\n\nTekshiring: SUPABASE_URL, SUPABASE_SERVICE_KEY va supabase_schema.sql ishga tushirilganmi.",
+            )
+        except Exception as e:
+            logging.warning(f"Could not notify admin about storage: {e}")
     ADMIN.start_background()
 
     # Optional HTTP server for Render / Cloud Web Service health checks and API
@@ -994,7 +1009,7 @@ async def main():
             from aiohttp import web
             async def ping(request):
                 return web.json_response(
-                    {"status": "ok", "version": "v1.4", "service": "Gistalogiya Bot and Corrections API"},
+                    {"status": "ok", "version": "v2.0-admin", "service": "Gistalogiya Bot and Corrections API"},
                     headers={"Access-Control-Allow-Origin": "*"}
                 )
 
