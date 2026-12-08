@@ -1,3 +1,4 @@
 __pycache__/
 *.pyc
 bot.db
+histo_local.json

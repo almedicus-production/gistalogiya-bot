@@ -24,15 +24,19 @@ from aiogram.types import (
     ReplyKeyboardMarkup,
 )
 
-import db
+import admin as admin_mod
 from helpers import cyr_to_lat, lat_to_cyr, split_message, t
+from storage import Storage
 
 # Logging setup
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 
 # Paths and Config
-BOT_TOKEN = "9003885248:AAGRC7WY6iyr7AV9L0qgCyGLf5mBJo6cUDY"
-ADMIN_ID = 8007230026  # Muhammadali (@xazratkulovvm)
+# The token comes only from the environment (Render -> Environment -> BOT_TOKEN), never from the code.
+BOT_TOKEN = (os.environ.get("BOT_TOKEN") or "").strip()
+if not BOT_TOKEN:
+    raise SystemExit("BOT_TOKEN environment variable is not set.")
+ADMIN_ID = int(os.environ.get("ADMIN_ID") or 8007230026)  # Muhammadali (@xazratkulovvm)
 PENDING_FIX = {}  # In-memory session state for user corrections
 BOT_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_PATH = os.path.join(BOT_DIR, "bot_data.json")
@@ -52,12 +56,22 @@ CASES = {c["id"]: c for c in BOT_DATA.get("cases", [])}
 PREPARATIONS = {p["id"]: p for p in BOT_DATA.get("preparations", [])}
 SCHEMES = {s["id"]: s for s in BOT_DATA.get("schemes", [])}
 
-# Initialize Database
-db.init_db()
+# Storage (Supabase, or a local JSON file when SUPABASE_URL / SUPABASE_SERVICE_KEY are not set)
+store = Storage(BOT_DIR)
 
 # Initialize Bot & Dispatcher
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
+
+# Admin commands, PRO access, bans and forced subscription. Registered first, so they run
+# before the catch-all search handler at the end of this file.
+ADMIN = admin_mod.setup(dp, bot, store, ADMIN_ID, PENDING_FIX,
+                        {"q": len(QUESTIONS), "c": len(CASES), "p": len(PREPARATIONS), "s": len(SCHEMES)})
+
+
+def pick(uid: int, kind: str, items: dict) -> int:
+    """A random item this user may open (in paid mode free users get the free range only)."""
+    return random.choice(ADMIN.allowed_ids(uid, kind, items.keys()))
 
 # Keyboards
 def get_main_menu(lang: str = "uz") -> ReplyKeyboardMarkup:
@@ -110,14 +124,7 @@ def localize_txt(text: str, lang: str) -> str:
 # -------------------------------------------------------------
 @dp.message(CommandStart())
 async def cmd_start(message: Message):
-    user_id = message.from_user.id
-    lang = db.get_user_lang(user_id)
-    db.set_user_lang(
-        user_id,
-        lang,
-        message.from_user.username or "",
-        message.from_user.first_name or "",
-    )
+    lang = store.lang(message.from_user.id)
     await message.answer(
         t("welcome", lang),
         reply_markup=get_main_menu(lang),
@@ -135,75 +142,59 @@ async def cmd_til(message: Message):
 @dp.message(Command("yordam"))
 @dp.message(Command("help"))
 async def cmd_help(message: Message):
-    lang = db.get_user_lang(message.from_user.id)
+    lang = store.lang(message.from_user.id)
     await message.answer(
-        t("help_text", lang),
+        t("help_text", lang) + ADMIN.help_extra(message.from_user.id, lang),
         parse_mode=ParseMode.HTML,
     )
 
-@dp.message(Command("stats"))
-@dp.message(Command("statistika"))
-async def cmd_stats(message: Message):
-    stats = db.get_stats()
-    text = (
-        "📊 <b>Gistologiya Bot Statistikasi:</b>\n\n"
-        f"👥 <b>Jami foydalanuvchilar:</b> {stats['total']} ta\n"
-        f"🆕 <b>Bugun kirganlar:</b> {stats['today']} ta\n\n"
-        "🌐 <b>Tillar bo'yicha:</b>\n"
-        f" • 🇺🇿 O'zbekcha (lotin): {stats['by_lang'].get('uz', 0)} ta\n"
-        f" • 🇺🇿 Кирилл: {stats['by_lang'].get('uz_cyr', 0)} ta\n"
-        f" • 🇷🇺 Русский: {stats['by_lang'].get('ru', 0)} ta\n\n"
-        "🌐 <b>Web platforma:</b> https://almedicus-production.github.io/gistalogiya/"
-    )
-    await message.answer(text, parse_mode=ParseMode.HTML)
-
 @dp.message(Command("savol"))
 async def cmd_savol(message: Message):
-    lang = db.get_user_lang(message.from_user.id)
+    lang = store.lang(message.from_user.id)
     args = message.text.split()
     if len(args) > 1 and args[1].isdigit():
         qid = int(args[1])
         if qid in QUESTIONS:
             await send_question(message.chat.id, qid, lang=lang)
             return
-    await send_question(message.chat.id, random.choice(list(QUESTIONS.keys())), lang=lang)
+    await send_question(message.chat.id, pick(message.from_user.id, "q", QUESTIONS), lang=lang)
 
 @dp.message(Command("masala"))
 async def cmd_masala(message: Message):
-    lang = db.get_user_lang(message.from_user.id)
+    lang = store.lang(message.from_user.id)
     args = message.text.split()
     if len(args) > 1 and args[1].isdigit():
         cid = int(args[1])
         if cid in CASES:
             await send_case(message.chat.id, cid, lang=lang)
             return
-    await send_case(message.chat.id, random.choice(list(CASES.keys())), lang=lang)
+    await send_case(message.chat.id, pick(message.from_user.id, "c", CASES), lang=lang)
 
 @dp.message(Command("preparat"))
 async def cmd_preparat(message: Message):
-    lang = db.get_user_lang(message.from_user.id)
+    lang = store.lang(message.from_user.id)
     args = message.text.split()
     if len(args) > 1 and args[1].isdigit():
         pid = int(args[1])
         if pid in PREPARATIONS:
             await send_preparation(message.chat.id, pid, lang=lang)
             return
-    await send_preparation(message.chat.id, random.choice(list(PREPARATIONS.keys())), lang=lang)
+    await send_preparation(message.chat.id, pick(message.from_user.id, "p", PREPARATIONS), lang=lang)
 
 @dp.message(Command("sxema"))
 async def cmd_sxema(message: Message):
-    lang = db.get_user_lang(message.from_user.id)
+    lang = store.lang(message.from_user.id)
     args = message.text.split()
     if len(args) > 1 and args[1].isdigit():
         sid = int(args[1])
         if sid in SCHEMES:
             await send_scheme(message.chat.id, sid, lang=lang)
             return
-    await send_scheme(message.chat.id, random.choice(list(SCHEMES.keys())), lang=lang)
+    await send_scheme(message.chat.id, pick(message.from_user.id, "s", SCHEMES), lang=lang)
 
 @dp.message(Command("bilet"))
 async def cmd_bilet(message: Message):
-    lang = db.get_user_lang(message.from_user.id)
+    lang = store.lang(message.from_user.id)
     await generate_ticket(message.chat.id, lang=lang)
 
 # -------------------------------------------------------------
@@ -211,36 +202,36 @@ async def cmd_bilet(message: Message):
 # -------------------------------------------------------------
 @dp.message(F.text.contains("Nazariy") | F.text.contains("Назарий") | F.text.contains("Теоретические"))
 async def menu_questions(message: Message):
-    lang = db.get_user_lang(message.from_user.id)
-    qid = random.choice(list(QUESTIONS.keys()))
+    lang = store.lang(message.from_user.id)
+    qid = pick(message.from_user.id, "q", QUESTIONS)
     await send_question(message.chat.id, qid, lang=lang)
 
 @dp.message(F.text.contains("Vaziyatli") | F.text.contains("Вазиятли") | F.text.contains("Ситуационные"))
 async def menu_cases(message: Message):
-    lang = db.get_user_lang(message.from_user.id)
-    cid = random.choice(list(CASES.keys()))
+    lang = store.lang(message.from_user.id)
+    cid = pick(message.from_user.id, "c", CASES)
     await send_case(message.chat.id, cid, lang=lang)
 
 @dp.message(F.text.contains("Preparat") | F.text.contains("Препарат"))
 async def menu_preparations(message: Message):
-    lang = db.get_user_lang(message.from_user.id)
-    pid = random.choice(list(PREPARATIONS.keys()))
+    lang = store.lang(message.from_user.id)
+    pid = pick(message.from_user.id, "p", PREPARATIONS)
     await send_preparation(message.chat.id, pid, lang=lang)
 
 @dp.message(F.text.contains("Sxema") | F.text.contains("Схема"))
 async def menu_schemes(message: Message):
-    lang = db.get_user_lang(message.from_user.id)
-    sid = random.choice(list(SCHEMES.keys()))
+    lang = store.lang(message.from_user.id)
+    sid = pick(message.from_user.id, "s", SCHEMES)
     await send_scheme(message.chat.id, sid, lang=lang)
 
 @dp.message(F.text.contains("trenajyor") | F.text.contains("тренажёр") | F.text.contains("тренажер"))
 async def menu_sim(message: Message):
-    lang = db.get_user_lang(message.from_user.id)
+    lang = store.lang(message.from_user.id)
     await generate_ticket(message.chat.id, lang=lang)
 
 @dp.message(F.text.contains("Qidiruv") | F.text.contains("Қидирув") | F.text.contains("Поиск"))
 async def menu_search(message: Message):
-    lang = db.get_user_lang(message.from_user.id)
+    lang = store.lang(message.from_user.id)
     await message.answer(t("search_prompt", lang), parse_mode=ParseMode.HTML)
 
 @dp.message(F.text.contains("Tilni") | F.text.contains("Тилни") | F.text.contains("Выбор языка"))
@@ -280,6 +271,9 @@ def get_question_kb(qid: int, show_answer: bool, lang: str) -> InlineKeyboardMar
 async def send_question(chat_id: int, qid: int, show_answer: bool = False, message_to_edit: Message = None, lang: str = "uz"):
     q = QUESTIONS.get(qid)
     if not q:
+        return
+    if not ADMIN.can_open(chat_id, "q", qid):
+        await ADMIN.send_locked(chat_id, "q", qid, lang)
         return
 
     q_text = q.get("question_uz") if lang == "uz" else q.get("question")
@@ -354,6 +348,9 @@ def get_case_kb(cid: int, show_solution: bool, lang: str) -> InlineKeyboardMarku
 async def send_case(chat_id: int, cid: int, show_solution: bool = False, message_to_edit: Message = None, lang: str = "uz"):
     c = CASES.get(cid)
     if not c:
+        return
+    if not ADMIN.can_open(chat_id, "c", cid):
+        await ADMIN.send_locked(chat_id, "c", cid, lang)
         return
 
     title = c.get("title_uz") if lang == "uz" else c.get("title")
@@ -433,6 +430,9 @@ async def send_preparation(chat_id: int, pid: int, mode: str = "micro", lang: st
     p = PREPARATIONS.get(pid)
     if not p:
         return
+    if not ADMIN.can_open(chat_id, "p", pid):
+        await ADMIN.send_locked(chat_id, "p", pid, lang)
+        return
 
     name = localize_txt(p.get("name", ""), lang)
     lat_name = p.get("name_lat", "")
@@ -493,6 +493,9 @@ async def send_scheme(chat_id: int, sid: int, show_answer: bool = False, lang: s
     s = SCHEMES.get(sid)
     if not s:
         return
+    if not ADMIN.can_open(chat_id, "s", sid):
+        await ADMIN.send_locked(chat_id, "s", sid, lang)
+        return
 
     title = s.get("title_uz") if lang == "uz" else s.get("title_cyr")
     title = localize_txt(title or s.get("title", ""), lang)
@@ -535,10 +538,10 @@ async def send_scheme(chat_id: int, sid: int, show_answer: bool = False, lang: s
 # -------------------------------------------------------------
 async def generate_ticket(chat_id: int, lang: str = "uz"):
     ticket_id = random.randint(100, 999)
-    q_id = random.choice(list(QUESTIONS.keys()))
-    c_id = random.choice(list(CASES.keys()))
-    p_id = random.choice(list(PREPARATIONS.keys()))
-    s_id = random.choice(list(SCHEMES.keys()))
+    q_id = pick(chat_id, "q", QUESTIONS)
+    c_id = pick(chat_id, "c", CASES)
+    p_id = pick(chat_id, "p", PREPARATIONS)
+    s_id = pick(chat_id, "s", SCHEMES)
 
     q = QUESTIONS[q_id]
     c = CASES[c_id]
@@ -587,13 +590,22 @@ async def generate_ticket(chat_id: int, lang: str = "uz"):
 async def handle_callbacks(callback: CallbackQuery):
     data = callback.data
     user_id = callback.from_user.id
-    lang = db.get_user_lang(user_id)
+    lang = store.lang(user_id)
     chat_id = callback.message.chat.id
 
     try:
+        m = re.match(r"^([qcps])_(?:ans|nav|sol|mode|layers|qa):(\d+)", data or "")
+        if m and not ADMIN.can_open(user_id, m.group(1), int(m.group(2))):
+            await callback.answer()
+            await ADMIN.send_locked(chat_id, m.group(1), int(m.group(2)), lang)
+            return
+
         if data.startswith("set_lang:"):
             new_lang = data.split(":")[1]
-            db.set_user_lang(user_id, new_lang, callback.from_user.username or "", callback.from_user.first_name or "")
+            if new_lang not in ("uz", "uz_cyr", "ru"):
+                await callback.answer()
+                return
+            await store.set_lang(user_id, new_lang)
             await callback.answer("Til o'zgartirildi! / Язык изменён!")
             await callback.message.answer(
                 t("welcome", new_lang),
@@ -650,7 +662,7 @@ async def handle_callbacks(callback: CallbackQuery):
             return
 
         if data == "q_rand":
-            qid = random.choice(list(QUESTIONS.keys()))
+            qid = pick(user_id, "q", QUESTIONS)
             await callback.answer()
             await send_question(chat_id, qid, show_answer=False, message_to_edit=callback.message, lang=lang)
             return
@@ -675,7 +687,7 @@ async def handle_callbacks(callback: CallbackQuery):
             return
 
         if data == "c_rand":
-            cid = random.choice(list(CASES.keys()))
+            cid = pick(user_id, "c", CASES)
             await callback.answer()
             await send_case(chat_id, cid, show_solution=False, message_to_edit=callback.message, lang=lang)
             return
@@ -702,7 +714,7 @@ async def handle_callbacks(callback: CallbackQuery):
             return
 
         if data == "p_rand":
-            pid = random.choice(list(PREPARATIONS.keys()))
+            pid = pick(user_id, "p", PREPARATIONS)
             await callback.answer()
             await send_preparation(chat_id, pid, mode="micro", lang=lang)
             return
@@ -763,7 +775,7 @@ async def handle_callbacks(callback: CallbackQuery):
             return
 
         if data == "s_rand":
-            sid = random.choice(list(SCHEMES.keys()))
+            sid = pick(user_id, "s", SCHEMES)
             await callback.answer()
             await send_scheme(chat_id, sid, show_answer=False, lang=lang)
             return
@@ -809,7 +821,8 @@ async def show_list_page(message: Message, item_type: str, page: int, total_item
     # 5 buttons per row
     row = []
     for num in range(start_idx, end_idx + 1):
-        row.append(InlineKeyboardButton(text=f"{num}", callback_data=f"{item_type}_nav:{num}"))
+        label = f"{num}" if ADMIN.can_open(message.chat.id, item_type, num) else f"🔒{num}"
+        row.append(InlineKeyboardButton(text=label, callback_data=f"{item_type}_nav:{num}"))
         if len(row) == 5:
             keyboard.append(row)
             row = []
@@ -834,27 +847,6 @@ async def show_list_page(message: Message, item_type: str, page: int, total_item
 # -------------------------------------------------------------
 # 8. TEXT SEARCH HANDLER
 # -------------------------------------------------------------
-@dp.message(Command("cancel"))
-async def cmd_cancel(message: Message):
-    if message.from_user.id in PENDING_FIX:
-        del PENDING_FIX[message.from_user.id]
-        await message.answer("❌ Tahrirlash bekor qilindi.")
-    else:
-        await message.answer("Bekor qilinadigan amal yo'q.")
-
-@dp.message(Command("corrections", "tahrirlar", "tuzatishlar"))
-async def cmd_corrections(message: Message):
-    rows = db.get_corrections(limit=10)
-    if not rows:
-        await message.answer("📭 Hozircha hech qanday tuzatishlar kelib tushmagan.")
-        return
-    text = "📋 <b>Oxirgi kelib tushgan tahrirlar (10 ta):</b>\n\n"
-    for r in rows:
-        cid, uid, uname, itype, iid, ititle, ctext, dt = r
-        text += f"🔹 <b>#{cid}. {itype} #{iid}</b> ({uname})\n"
-        text += f"<i>\"{ctext[:120]}...\"</i>\n📅 {dt}\n\n"
-    await message.answer(text, parse_mode=ParseMode.HTML)
-
 @dp.message()
 async def handle_search_query(message: Message):
     text = (message.text or "").strip()
@@ -868,7 +860,7 @@ async def handle_search_query(message: Message):
         if message.from_user.username:
             user_name += f" (@{message.from_user.username})"
 
-        db.add_correction(
+        await store.add_correction(
             user_id=user_id,
             user_name=user_name,
             item_type=data['type_name'],
@@ -897,7 +889,7 @@ async def handle_search_query(message: Message):
         return
 
 
-    lang = db.get_user_lang(message.from_user.id)
+    lang = store.lang(message.from_user.id)
     query = text.lower()
 
     # Search in Questions
@@ -992,6 +984,8 @@ async def keep_awake_task():
 
 async def main():
     logging.info("Starting Gistologiya Telegram Bot (@Gistalogiya_bot)...")
+    await store.load()
+    ADMIN.start_background()
 
     # Optional HTTP server for Render / Cloud Web Service health checks and API
     port = os.environ.get("PORT")
@@ -1026,7 +1020,7 @@ async def main():
                     if not text:
                         return web.json_response({"ok": False, "error": "Matn bo'sh"}, status=400, headers=headers)
 
-                    db.add_correction(
+                    await store.add_correction(
                         user_id=0,
                         user_name=user_name,
                         item_type=item_type,
@@ -1070,7 +1064,10 @@ async def main():
 
     # Delete webhook to ensure polling works cleanly
     await bot.delete_webhook(drop_pending_updates=True)
-    await dp.start_polling(bot)
+    try:
+        await dp.start_polling(bot)
+    finally:
+        await store.close()
 
 if __name__ == "__main__":
     try:
