@@ -56,6 +56,41 @@ CASES = {c["id"]: c for c in BOT_DATA.get("cases", [])}
 PREPARATIONS = {p["id"]: p for p in BOT_DATA.get("preparations", [])}
 SCHEMES = {s["id"]: s for s in BOT_DATA.get("schemes", [])}
 
+# Russian texts for questions, cases and preparations (built by build_ru.py from the Mini App).
+# They are stored on each item as "<field>_ru" and read with R(item, field, lang).
+RU_PATH = os.path.join(BOT_DIR, "bot_data_ru.json")
+if os.path.exists(RU_PATH):
+    with open(RU_PATH, "r", encoding="utf-8") as f:
+        _ru = json.load(f)
+    for _items, _key in ((QUESTIONS, "questions"), (CASES, "cases"), (PREPARATIONS, "preparations")):
+        for _id, _fields in _ru.get(_key, {}).items():
+            _item = _items.get(int(_id))
+            if _item:
+                for _f, _v in _fields.items():
+                    _item[_f + "_ru"] = _v
+
+RU_CATEGORIES = {
+    "Sitologiya va Hujayra Biologiyasi": "Цитология и биология клетки",
+    "Umumiy Gistologiya Asoslari": "Основы общей гистологии",
+    "Epiteliy To'qimasi va Bezlar": "Эпителиальная ткань и железы",
+    "Qon va Qon Yaratilishi (Gemopoez)": "Кровь и кроветворение (гемопоэз)",
+    "Biriktiruvchi To'qima va Tog'ay": "Соединительная ткань и хрящ",
+    "Suyak To'qimasi va Osteogenez": "Костная ткань и остеогенез",
+    "Mushak To'qimalari": "Мышечные ткани",
+    "Nerv To'qimasi va Neyromorfologiya": "Нервная ткань и нейроморфология",
+}
+
+
+def R(item: dict, field: str, lang: str):
+    """The Russian version of a field when the user reads in Russian, otherwise the original."""
+    if lang == "ru" and item.get(field + "_ru"):
+        return item[field + "_ru"]
+    return item.get(field, "")
+
+
+def L(uz: str, ru: str, lang: str) -> str:
+    return ru if lang == "ru" else uz
+
 # Storage (Supabase, or a local JSON file when SUPABASE_URL / SUPABASE_SERVICE_KEY are not set)
 store = Storage(BOT_DIR)
 
@@ -276,13 +311,14 @@ async def send_question(chat_id: int, qid: int, show_answer: bool = False, messa
         await ADMIN.send_locked(chat_id, "q", qid, lang)
         return
 
-    q_text = q.get("question_uz") if lang == "uz" else q.get("question")
+    q_text = q.get("question_uz") if lang == "uz" else R(q, "question", lang)
     if not q_text:
         q_text = q.get("question", "")
     q_text = localize_txt(q_text, lang)
 
-    cat = localize_txt(q.get("category", ""), lang)
-    ans_text = localize_txt(q.get("answer_clean", ""), lang)
+    cat = q.get("category", "")
+    cat = RU_CATEGORIES.get(cat, cat) if lang == "ru" else localize_txt(cat, lang)
+    ans_text = localize_txt(R(q, "answer_clean", lang), lang)
 
     msg_text = f"📚 <b>{t('btn_questions', lang).split()[0]} #{q['id']} / {len(QUESTIONS)}</b>\n"
     if cat:
@@ -353,21 +389,21 @@ async def send_case(chat_id: int, cid: int, show_solution: bool = False, message
         await ADMIN.send_locked(chat_id, "c", cid, lang)
         return
 
-    title = c.get("title_uz") if lang == "uz" else c.get("title")
+    title = c.get("title_uz") if lang == "uz" else R(c, "title", lang)
     title = localize_txt(title or c.get("title", ""), lang)
 
-    text = c.get("case_text_uz") if lang == "uz" else c.get("case_text")
+    text = c.get("case_text_uz") if lang == "uz" else R(c, "case_text", lang)
     text = localize_txt(text or c.get("case_text", ""), lang)
 
-    sub_q = c.get("sub_questions", [])
-    solution = localize_txt(c.get("solution_clean", ""), lang)
+    sub_q = R(c, "sub_questions", lang) or []
+    solution = localize_txt(R(c, "solution_clean", lang), lang)
 
     msg_text = f"🩺 <b>{t('btn_cases', lang).split()[0]} #{c['id']} / {len(CASES)}</b>\n"
     msg_text += f"📌 <b>{title}</b>\n\n"
-    msg_text += f"📋 <i>Klinik vaziyat:</i>\n{text}\n"
+    msg_text += f"📋 <i>{L('Klinik vaziyat', 'Клиническая ситуация', lang)}:</i>\n{text}\n"
 
     if sub_q:
-        msg_text += "\n❓ <b>Savollar:</b>\n"
+        msg_text += f"\n❓ <b>{L('Savollar', 'Вопросы', lang)}:</b>\n"
         for sq in sub_q:
             msg_text += f"• {localize_txt(sq, lang)}\n"
 
@@ -434,10 +470,10 @@ async def send_preparation(chat_id: int, pid: int, mode: str = "micro", lang: st
         await ADMIN.send_locked(chat_id, "p", pid, lang)
         return
 
-    name = localize_txt(p.get("name", ""), lang)
+    name = localize_txt(R(p, "name", lang), lang)
     lat_name = p.get("name_lat", "")
-    stain = localize_txt(p.get("staining", ""), lang)
-    diag = localize_txt(p.get("diagnostic_key", ""), lang)
+    stain = localize_txt(R(p, "staining", lang), lang)
+    diag = localize_txt(R(p, "diagnostic_key", lang), lang)
 
     # Choose image
     img_rel = p.get("micro_image") if mode == "micro" else p.get("atlas_image")
@@ -448,12 +484,15 @@ async def send_preparation(chat_id: int, pid: int, mode: str = "micro", lang: st
     if lat_name:
         caption += f"🏛️ <i>{lat_name}</i>\n"
     if stain:
-        caption += f"🎨 <b>Bo'yash:</b> {stain}\n"
+        caption += "🎨 <b>" + L("Bo'yash", "Окраска", lang) + f":</b> {stain}\n"
     if diag:
-        caption += f"🔍 <b>Diagnostika belgisi:</b> {diag}\n"
+        caption += f"🔍 <b>{L('Diagnostika belgisi', 'Диагностический признак', lang)}:</b> {diag}\n"
 
-    mode_label = "🔬 Haqiqiy mikroskop fotosurati" if mode == "micro" else "📖 O'quv atlas diagrammasi"
-    caption += f"\n<i>Ko'rinish: {mode_label}</i>"
+    if mode == "micro":
+        mode_label = L("🔬 Haqiqiy mikroskop fotosurati", "🔬 Микрофотография препарата", lang)
+    else:
+        mode_label = L("📖 O'quv atlas diagrammasi", "📖 Схема из учебного атласа", lang)
+    caption += "\n<i>" + L("Ko'rinish", "Вид", lang) + f": {mode_label}</i>"
 
     kb = get_prep_kb(pid, mode, False, False, lang)
 
@@ -548,35 +587,47 @@ async def generate_ticket(chat_id: int, lang: str = "uz"):
     p = PREPARATIONS[p_id]
     s = SCHEMES[s_id]
 
-    q_title = localize_txt(q.get("question_uz") if lang == "uz" else q.get("question", ""), lang)
-    c_title = localize_txt(c.get("title_uz") if lang == "uz" else c.get("title", ""), lang)
-    p_title = localize_txt(p.get("name", ""), lang)
-    s_title = localize_txt(s.get("title_uz") if lang == "uz" else s.get("title", ""), lang)
+    q_title = localize_txt(q.get("question_uz") if lang == "uz" else R(q, "question", lang), lang)
+    c_title = localize_txt(c.get("title_uz") if lang == "uz" else R(c, "title", lang), lang)
+    p_title = localize_txt(R(p, "name", lang), lang)
+    if lang == "ru":
+        s_title = s.get("title_ru") or s.get("title", "")
+    else:
+        s_title = localize_txt(s.get("title_uz") if lang == "uz" else s.get("title", ""), lang)
 
-    text = f"🎯 <b>GISTOLOGIYA OG'ZAKI IMTIHON BILETI #{ticket_id}</b>\n"
-    text += f"<i>Haqiqiy imtihon talablari asosida 4 ta topshiriq:</i>\n\n"
-    text += f"1️⃣ <b>Nazariy savol #{q_id}:</b>\n{q_title}\n\n"
-    text += f"2️⃣ <b>Vaziyatli masala #{c_id}:</b>\n{c_title}\n\n"
-    text += f"3️⃣ <b>Mikroskopik preparat #{p_id}:</b>\n{p_title} ({p.get('name_lat', '')})\n\n"
-    text += f"4️⃣ <b>Imtihon sxemasi #{s_id}:</b>\n{s_title}\n\n"
-    text += "👇 <i>Har bir topshiriqni ochish va javoblarini tekshirish uchun quyidagi tugmalardan foydalaning:</i>"
+    if lang == "ru":
+        text = f"🎯 <b>БИЛЕТ УСТНОГО ЭКЗАМЕНА ПО ГИСТОЛОГИИ #{ticket_id}</b>\n"
+        text += "<i>4 задания по требованиям настоящего экзамена:</i>\n\n"
+        text += f"1️⃣ <b>Теоретический вопрос #{q_id}:</b>\n{q_title}\n\n"
+        text += f"2️⃣ <b>Ситуационная задача #{c_id}:</b>\n{c_title}\n\n"
+        text += f"3️⃣ <b>Микропрепарат #{p_id}:</b>\n{p_title} ({p.get('name_lat', '')})\n\n"
+        text += f"4️⃣ <b>Экзаменационная схема #{s_id}:</b>\n{s_title}\n\n"
+        text += "👇 <i>Откройте каждое задание кнопками ниже и проверьте ответы:</i>"
+    else:
+        text = f"🎯 <b>GISTOLOGIYA OG'ZAKI IMTIHON BILETI #{ticket_id}</b>\n"
+        text += f"<i>Haqiqiy imtihon talablari asosida 4 ta topshiriq:</i>\n\n"
+        text += f"1️⃣ <b>Nazariy savol #{q_id}:</b>\n{q_title}\n\n"
+        text += f"2️⃣ <b>Vaziyatli masala #{c_id}:</b>\n{c_title}\n\n"
+        text += f"3️⃣ <b>Mikroskopik preparat #{p_id}:</b>\n{p_title} ({p.get('name_lat', '')})\n\n"
+        text += f"4️⃣ <b>Imtihon sxemasi #{s_id}:</b>\n{s_title}\n\n"
+        text += "👇 <i>Har bir topshiriqni ochish va javoblarini tekshirish uchun quyidagi tugmalardan foydalaning:</i>"
 
     kb = InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text=f"1️⃣ Savolni ochish (#{q_id})", callback_data=f"q_nav:{q_id}"),
+                InlineKeyboardButton(text=f"1️⃣ {L('Savolni ochish', 'Открыть вопрос', lang)} (#{q_id})", callback_data=f"q_nav:{q_id}"),
             ],
             [
-                InlineKeyboardButton(text=f"2️⃣ Masalani ochish (#{c_id})", callback_data=f"c_nav:{c_id}"),
+                InlineKeyboardButton(text=f"2️⃣ {L('Masalani ochish', 'Открыть задачу', lang)} (#{c_id})", callback_data=f"c_nav:{c_id}"),
             ],
             [
-                InlineKeyboardButton(text=f"3️⃣ Preparatni ochish (#{p_id})", callback_data=f"p_nav:{p_id}:micro"),
+                InlineKeyboardButton(text=f"3️⃣ {L('Preparatni ochish', 'Открыть препарат', lang)} (#{p_id})", callback_data=f"p_nav:{p_id}:micro"),
             ],
             [
-                InlineKeyboardButton(text=f"4️⃣ Sxemani ochish (#{s_id})", callback_data=f"s_nav:{s_id}"),
+                InlineKeyboardButton(text=f"4️⃣ {L('Sxemani ochish', 'Открыть схему', lang)} (#{s_id})", callback_data=f"s_nav:{s_id}"),
             ],
             [
-                InlineKeyboardButton(text="🎲 Yangi bilet yaratish", callback_data="sim_new"),
+                InlineKeyboardButton(text=L("🎲 Yangi bilet yaratish", "🎲 Новый билет", lang), callback_data="sim_new"),
             ],
         ]
     )
@@ -724,11 +775,11 @@ async def handle_callbacks(callback: CallbackQuery):
             p = PREPARATIONS.get(pid)
             await callback.answer()
             if p:
-                layers = localize_txt(p.get("layers", ""), lang)
-                desc = localize_txt(p.get("atlas_desc", ""), lang)
-                msg = f"📝 <b>#{pid}. {p.get('name', '')} — {t('show_layers', lang)}:</b>\n\n{layers}"
+                layers = localize_txt(R(p, "layers", lang), lang)
+                desc = localize_txt(R(p, "atlas_desc", lang), lang)
+                msg = f"📝 <b>#{pid}. {R(p, 'name', lang)} — {t('show_layers', lang)}:</b>\n\n{layers}"
                 if desc:
-                    msg += f"\n\n📖 <i>Atlas tavsifi:</i>\n{desc}"
+                    msg += f"\n\n📖 <i>{L('Atlas tavsifi', 'Описание в атласе', lang)}:</i>\n{desc}"
                 chunks = split_message(msg, limit=3900)
                 for chunk in chunks:
                     await bot.send_message(chat_id, chunk, parse_mode=ParseMode.HTML)
@@ -739,8 +790,8 @@ async def handle_callbacks(callback: CallbackQuery):
             p = PREPARATIONS.get(pid)
             await callback.answer()
             if p:
-                qa = localize_txt(p.get("exam_questions", ""), lang)
-                msg = f"❓ <b>#{pid}. {p.get('name', '')} — {t('show_exam_qa', lang)}:</b>\n\n{qa}"
+                qa = localize_txt(R(p, "exam_questions", lang), lang)
+                msg = f"❓ <b>#{pid}. {R(p, 'name', lang)} — {t('show_exam_qa', lang)}:</b>\n\n{qa}"
                 chunks = split_message(msg, limit=3900)
                 for chunk in chunks:
                     await bot.send_message(chat_id, chunk, parse_mode=ParseMode.HTML)
@@ -895,21 +946,21 @@ async def handle_search_query(message: Message):
     # Search in Questions
     q_matches = []
     for q in QUESTIONS.values():
-        haystack = f"{q.get('question', '')} {q.get('question_uz', '')} {q.get('keywords', '')}".lower()
+        haystack = f"{q.get('question', '')} {q.get('question_uz', '')} {q.get('keywords', '')} {q.get('question_ru', '')}".lower()
         if query in haystack:
             q_matches.append(q)
 
     # Search in Cases
     c_matches = []
     for c in CASES.values():
-        haystack = f"{c.get('title', '')} {c.get('title_uz', '')} {c.get('case_text', '')}".lower()
+        haystack = f"{c.get('title', '')} {c.get('title_uz', '')} {c.get('case_text', '')} {c.get('title_ru', '')} {c.get('case_text_ru', '')}".lower()
         if query in haystack:
             c_matches.append(c)
 
     # Search in Preparations
     p_matches = []
     for p in PREPARATIONS.values():
-        haystack = f"{p.get('name', '')} {p.get('name_lat', '')} {p.get('diagnostic_key', '')}".lower()
+        haystack = f"{p.get('name', '')} {p.get('name_lat', '')} {p.get('diagnostic_key', '')} {p.get('name_ru', '')} {p.get('diagnostic_key_ru', '')}".lower()
         if query in haystack:
             p_matches.append(p)
 
@@ -935,21 +986,21 @@ async def handle_search_query(message: Message):
     if q_matches:
         res_text += f"\n📚 <b>Nazariy savollar ({len(q_matches)} ta):</b>\n"
         for q in q_matches[:4]:
-            q_title = localize_txt(q.get("question_uz") or q.get("question", ""), lang)[:60]
+            q_title = (R(q, "question", lang) if lang == "ru" else localize_txt(q.get("question_uz") or q.get("question", ""), lang))[:60]
             res_text += f"• #{q['id']}. {q_title}...\n"
             buttons.append([InlineKeyboardButton(text=f"📚 Savol #{q['id']}", callback_data=f"q_nav:{q['id']}")])
 
     if c_matches:
         res_text += f"\n🩺 <b>Vaziyatli masalalar ({len(c_matches)} ta):</b>\n"
         for c in c_matches[:3]:
-            c_title = localize_txt(c.get("title_uz") or c.get("title", ""), lang)[:60]
+            c_title = (R(c, "title", lang) if lang == "ru" else localize_txt(c.get("title_uz") or c.get("title", ""), lang))[:60]
             res_text += f"• #{c['id']}. {c_title}...\n"
             buttons.append([InlineKeyboardButton(text=f"🩺 Masala #{c['id']}", callback_data=f"c_nav:{c['id']}")])
 
     if p_matches:
         res_text += f"\n🔬 <b>Mikroskopik preparatlar ({len(p_matches)} ta):</b>\n"
         for p in p_matches[:3]:
-            p_title = localize_txt(p.get("name", ""), lang)[:60]
+            p_title = localize_txt(R(p, "name", lang), lang)[:60]
             res_text += f"• #{p['id']}. {p_title} ({p.get('name_lat', '')})\n"
             buttons.append([InlineKeyboardButton(text=f"🔬 Preparat #{p['id']}", callback_data=f"p_nav:{p['id']}:micro")])
 
