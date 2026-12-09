@@ -245,6 +245,23 @@ class Admin:
             text = tx("pro_free_now", lang) + "\n\n" + text
         return text
 
+    def access_payload(self, uid=None) -> dict:
+        """What the Mini App may show. uid comes only from Telegram-signed initData (None = unknown visitor)."""
+        free = self.free_mode()
+        u = self.store.get_user(uid) if uid is not None else None
+        banned = bool(u and u.get("is_banned"))
+        full = free or (uid is not None and not banned and (self.is_admin(uid) or self.is_pro(uid)))
+        return {
+            "ok": True,
+            "free_mode": free,
+            "is_pro": bool(uid is not None and self.is_pro(uid)),
+            "full_access": full,
+            "limits": self.limits(),
+            "price": rules.format_price(self.price()),
+            "contact": self.contact(),
+            "signed": uid is not None,
+        }
+
     async def notify_admin(self, text: str, **kw):
         try:
             await self.bot.send_message(self.admin_id, text, parse_mode=ParseMode.HTML, **kw)

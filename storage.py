@@ -186,7 +186,7 @@ class Storage:
 
     def lang(self, user_id) -> str:
         u = self._users.get(str(user_id))
-        return (u or {}).get("lang") or "uz"
+        return "ru" if (u or {}).get("lang") == "ru" else "uz"   # only Uzbek (Latin) and Russian are offered
 
     async def touch_user(self, user_id, username: str = "", full_name: str = "") -> bool:
         """Register a new user or note activity. Returns True when the user is new."""

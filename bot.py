@@ -99,10 +99,7 @@ def get_lang_inline_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="🇺🇿 O'zbekcha (Lotin)", callback_data="set_lang:uz"),
-            ],
-            [
-                InlineKeyboardButton(text="🇺🇿 Ўзбекча (Кирилл)", callback_data="set_lang:uz_cyr"),
+                InlineKeyboardButton(text="🇺🇿 O'zbekcha", callback_data="set_lang:uz"),
             ],
             [
                 InlineKeyboardButton(text="🇷🇺 Русский язык", callback_data="set_lang:ru"),
@@ -130,6 +127,9 @@ async def cmd_start(message: Message):
         reply_markup=get_main_menu(lang),
         parse_mode=ParseMode.HTML,
     )
+    # t.me/<bot>?start=pro (the Mini App's "Get PRO" button) shows the payment details at once
+    if (message.text or "").split()[1:2] == ["pro"]:
+        await message.answer(ADMIN.pro_text(message.from_user.id, lang), parse_mode=ParseMode.HTML)
 
 @dp.message(Command("til"))
 async def cmd_til(message: Message):
@@ -602,7 +602,7 @@ async def handle_callbacks(callback: CallbackQuery):
 
         if data.startswith("set_lang:"):
             new_lang = data.split(":")[1]
-            if new_lang not in ("uz", "uz_cyr", "ru"):
+            if new_lang not in ("uz", "ru"):
                 await callback.answer()
                 return
             await store.set_lang(user_id, new_lang)
@@ -1009,7 +1009,7 @@ async def main():
             from aiohttp import web
             async def ping(request):
                 return web.json_response(
-                    {"status": "ok", "version": "v2.0-admin", "service": "Gistalogiya Bot and Corrections API"},
+                    {"status": "ok", "version": "v2.1-access", "service": "Gistalogiya Bot and Corrections API"},
                     headers={"Access-Control-Allow-Origin": "*"}
                 )
 
@@ -1066,6 +1066,34 @@ async def main():
             app.router.add_get("/health", ping)
             app.router.add_options("/api/correction", api_correction_options)
             app.router.add_post("/api/correction", api_correction_post)
+
+            async def api_access_options(request):
+                return web.Response(headers={
+                    "Access-Control-Allow-Origin": "*",
+                    "Access-Control-Allow-Methods": "POST, OPTIONS",
+                    "Access-Control-Allow-Headers": "Content-Type",
+                })
+
+            async def api_access_post(request):
+                # Who is asking comes only from Telegram's signed initData, never from a plain user id.
+                headers = {"Access-Control-Allow-Origin": "*", "Cache-Control": "no-store"}
+                try:
+                    body = await request.json()
+                except Exception:
+                    body = {}
+                tg_user = admin_mod.rules.verify_init_data(str((body or {}).get("init_data") or ""), BOT_TOKEN)
+                uid = None
+                if tg_user:
+                    uid = int(tg_user["id"])
+                    full_name = " ".join(x for x in (tg_user.get("first_name"), tg_user.get("last_name")) if x)
+                    try:
+                        await store.touch_user(uid, tg_user.get("username") or "", full_name)
+                    except Exception as ex:
+                        logging.warning(f"touch_user from Mini App failed: {ex}")
+                return web.json_response(ADMIN.access_payload(uid), headers=headers)
+
+            app.router.add_options("/api/access", api_access_options)
+            app.router.add_post("/api/access", api_access_post)
 
             runner = web.AppRunner(app)
             await runner.setup()

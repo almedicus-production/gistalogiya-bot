@@ -34,8 +34,8 @@ class AdminSettingsTest(unittest.TestCase):
         self.assertEqual(r.free_limits({"q": 30, "c": "bad", "p": True})["q"], 30)
         self.assertEqual(r.free_limits({"c": "bad"})["c"], 15)
         lim = r.free_limits({})
-        self.assertTrue(r.is_free_item("q", 20, lim))
-        self.assertFalse(r.is_free_item("q", 21, lim))
+        self.assertTrue(r.is_free_item("q", 10, lim))
+        self.assertFalse(r.is_free_item("q", 11, lim))
         self.assertFalse(r.is_free_item("q", 0, lim))
         self.assertEqual(r.parse_limit_args(["savol", "30"]), ("q", 30))
         self.assertEqual(r.parse_limit_args(["foo", "30"]), (None, None))
@@ -45,6 +45,28 @@ class AdminSettingsTest(unittest.TestCase):
         self.assertEqual(r.parse_target("/grant"), "")
         self.assertEqual(r.id_from_text("👤 Ali\nID: 8007230026\n💰"), 8007230026)
         self.assertIsNone(r.id_from_text("no id here"))
+
+
+class InitDataTest(unittest.TestCase):
+    TOKEN = "123456:TEST-token"
+
+    def sign(self, fields):
+        import hashlib
+        import hmac
+        from urllib.parse import urlencode
+        check = "\n".join(f"{k}={fields[k]}" for k in sorted(fields))
+        secret = hmac.new(b"WebAppData", self.TOKEN.encode(), hashlib.sha256).digest()
+        return urlencode({**fields, "hash": hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()})
+
+    def test_valid_and_tampered(self):
+        fields = {"auth_date": "1000", "query_id": "x", "user": '{"id":42,"first_name":"A"}'}
+        data = self.sign(fields)
+        self.assertEqual(r.verify_init_data(data, self.TOKEN, now=1500)["id"], 42)
+        self.assertIsNone(r.verify_init_data(data.replace("42", "43"), self.TOKEN, now=1500))
+        self.assertIsNone(r.verify_init_data(data, "999:other", now=1500))
+        self.assertIsNone(r.verify_init_data(data, self.TOKEN, now=1000 + 8 * 24 * 3600))
+        self.assertIsNone(r.verify_init_data("", self.TOKEN))
+        self.assertIsNone(r.verify_init_data("user=%7B%7D", self.TOKEN))
 
 
 if __name__ == "__main__":

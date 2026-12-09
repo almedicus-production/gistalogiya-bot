@@ -14,7 +14,7 @@ PRICE_MAX = 10_000_000
 _PRICE_SUFFIX = re.compile(r"\s*(so['‘’`ʻ]?m|sum)\s*$", re.IGNORECASE)
 
 KINDS = ("q", "c", "p", "s")   # questions, cases, preparations, schemes
-DEFAULT_FREE_LIMITS = {"q": 20, "c": 15, "p": 10, "s": 15}
+DEFAULT_FREE_LIMITS = {"q": 10, "c": 15, "p": 7, "s": 7}
 KIND_ALIASES = {
     "q": "q", "savol": "q", "savollar": "q",
     "c": "c", "masala": "c", "masalalar": "c",
@@ -115,3 +115,36 @@ def id_from_text(text: str):
     """A Telegram user id quoted in an admin notice ('ID: 123456789'), or None."""
     m = re.search(r"ID:?\s*(\d{5,15})", text or "")
     return int(m.group(1)) if m else None
+
+
+def verify_init_data(init_data: str, bot_token: str, max_age: int = 7 * 24 * 3600, now: float = None):
+    """Telegram Mini App initData -> the user dict when Telegram's signature is valid and fresh, else None.
+    https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app"""
+    import hashlib
+    import hmac
+    import json
+    import time
+    from urllib.parse import parse_qsl
+
+    if not init_data or not bot_token or len(init_data) > 8192:
+        return None
+    try:
+        pairs = dict(parse_qsl(init_data, keep_blank_values=True, strict_parsing=True))
+    except ValueError:
+        return None
+    received = pairs.pop("hash", "")
+    if not received:
+        return None
+    check = "\n".join(f"{k}={pairs[k]}" for k in sorted(pairs))
+    secret = hmac.new(b"WebAppData", bot_token.encode(), hashlib.sha256).digest()
+    expected = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected, received):
+        return None
+    try:
+        auth_date = int(pairs.get("auth_date", "0"))
+        user = json.loads(pairs.get("user", "null"))
+    except ValueError:
+        return None
+    if (now if now is not None else time.time()) - auth_date > max_age:
+        return None
+    return user if isinstance(user, dict) and isinstance(user.get("id"), int) else None
