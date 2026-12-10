@@ -435,7 +435,8 @@ class Admin:
             + ADMIN_HELP
         )
 
-    def users_text(self) -> str:
+    def users_pages(self) -> list:
+        """The statistics, then every user numbered 1, 2, 3 ... (oldest first), split into Telegram-sized messages."""
         users = self.store.all_users()
         now = datetime.now(timezone.utc)
         day = now - timedelta(days=1)
@@ -453,7 +454,7 @@ class Admin:
         langs = {}
         for u in users.values():
             langs[u.get("lang") or "uz"] = langs.get(u.get("lang") or "uz", 0) + 1
-        latest = sorted(users.items(), key=lambda kv: str(kv[1].get("created_at") or ""), reverse=True)[:10]
+        ordered = sorted(users.items(), key=lambda kv: (str(kv[1].get("created_at") or "9999"), kv[0]))
         lines = [
             "👥 <b>Foydalanuvchilar</b>\n",
             f"Jami: <b>{len(users)}</b>",
@@ -462,13 +463,23 @@ class Admin:
             f"💎 PRO: {len(pro)}",
             f"⛔ Bloklangan: {banned}",
             f"🌐 Tillar: lotin {langs.get('uz', 0)}, kirill {langs.get('uz_cyr', 0)}, rus {langs.get('ru', 0)}",
-            "\n<b>Oxirgi qo'shilganlar:</b>",
+            "\n<b>Barcha foydalanuvchilar:</b>",
         ]
-        for uid, u in latest:
-            mark = " 💎" if u.get("is_pro") else (" ⛔" if u.get("is_banned") else "")
-            un = f" @{u['username']}" if u.get("username") else ""
-            lines.append(f"• {u.get('full_name') or '—'}{un} <code>{uid}</code>{mark} — {show_time(u.get('created_at'))}")
-        return "\n".join(lines)
+        pages, cur = [], "\n".join(lines)
+        for n, (uid, u) in enumerate(ordered, 1):
+            status = "💎 PRO" if u.get("is_pro") else "Bepul"
+            if u.get("is_banned"):
+                status += " · ⛔ bloklangan"
+            un = f"@{escape(u['username'])}" if u.get("username") else "usernamesiz"
+            entry = (f"\n{n}. <b>{escape(u.get('full_name') or 'Nomaʼlum')}</b> ({un})\n"
+                     f"   ID: <code>{uid}</code> | {status}\n"
+                     f"   Qo'shilgan: {show_time(u.get('created_at'))}\n")
+            if len(cur) + len(entry) > 3900:
+                pages.append(cur)
+                cur = ""
+            cur += entry
+        pages.append(cur)
+        return pages
 
     async def corrections_text(self) -> str:
         rows = await self.store.recent_corrections(10)
@@ -675,7 +686,8 @@ class Admin:
                 except TelegramBadRequest:
                     pass
             elif action == "users":
-                await self.notify_admin(self.users_text())
+                for page in self.users_pages():
+                    await self.notify_admin(page)
             elif action == "backup":
                 await self.send_backup()
             elif action == "corr":
@@ -824,7 +836,8 @@ class Admin:
 
         @dp.message(Command("users", "stats", "statistika"), is_admin)
         async def cmd_users(message: Message):
-            await message.answer(self.users_text(), parse_mode=ParseMode.HTML)
+            for page in self.users_pages():
+                await message.answer(page, parse_mode=ParseMode.HTML)
 
         @dp.message(Command("corrections", "tahrirlar", "tuzatishlar"), is_admin)
         async def cmd_corrections(message: Message):
