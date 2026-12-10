@@ -17,6 +17,7 @@ def clean_html(text):
     if not text:
         return ""
     t = re.sub(r"<br\s*/?>", "\n", text)
+    t = re.sub(r"<li[^>]*>", "\n• ", t)
     t = re.sub(r"</?(?:p|div|h[1-6]|ul|ol|li|tr|table|thead|tbody)[^>]*>", "\n", t)
     t = re.sub(r"</t[dh]>\s*<t[dh][^>]*>", " | ", t)
     t = re.sub(r"</?t[dh][^>]*>", "", t)
@@ -66,10 +67,39 @@ def main(src):
             "atlas_pointers": plain(a.get("pointers")),
             "atlas_desc": plain(a.get("desc")),
         }
-    dst = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bot_data_ru.json")
+    here = os.path.dirname(os.path.abspath(__file__))
+    extra_src = os.path.join(os.path.dirname(src), "data_prep_extra.js")
+    if os.path.exists(extra_src):
+        build_extra(extra_src, os.path.join(here, "bot_prep_extra.json"))
+    scheme_src = os.path.join(os.path.dirname(src), "data_schemes_fix.js")
+    if os.path.exists(scheme_src):
+        build_scheme_fix(scheme_src, os.path.join(here, "bot_scheme_fix.json"))
+    dst = os.path.join(here, "bot_data_ru.json")
     with open(dst, "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, indent=1)
     print("questions", len(out["questions"]), "cases", len(out["cases"]), "preparations", len(out["preparations"]))
+
+
+def build_extra(src, dst):
+    """Extra study notes per preparation (microscope steps, look-alikes, more questions), uz and ru."""
+    raw = open(src, encoding="utf-8").read()
+    data = json.loads(raw[raw.index("{"): raw.rstrip().rstrip(";").rindex("}") + 1])
+    out = {pid: {lang: {k: clean_html(v) for k, v in (e.get(lang) or {}).items()} for lang in ("uz", "ru")}
+           for pid, e in data.items()}
+    with open(dst, "w", encoding="utf-8") as f:
+        json.dump(out, f, ensure_ascii=False, indent=1)
+    print("extra notes", len(out))
+
+
+def build_scheme_fix(src, dst):
+    """Full legends for the scheme pictures, uz and ru."""
+    raw = open(src, encoding="utf-8").read()
+    start = raw.index("window.HISTO_SCHEME_FIX = ") + len("window.HISTO_SCHEME_FIX = ")
+    data, _ = json.JSONDecoder().raw_decode(raw[start:])
+    out = {sid: {lang: clean_html(e.get(lang) or "") for lang in ("uz", "ru")} for sid, e in data.items()}
+    with open(dst, "w", encoding="utf-8") as f:
+        json.dump(out, f, ensure_ascii=False, indent=1)
+    print("scheme legends", len(out))
 
 
 if __name__ == "__main__":

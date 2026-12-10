@@ -81,6 +81,44 @@ RU_CATEGORIES = {
 }
 
 
+EXTRA_PATH = os.path.join(BOT_DIR, "bot_prep_extra.json")
+PREP_EXTRA = {}
+if os.path.exists(EXTRA_PATH):
+    with open(EXTRA_PATH, "r", encoding="utf-8") as f:
+        PREP_EXTRA = json.load(f)
+
+
+def prep_extra(pid: int, lang: str) -> dict:
+    """Extra study notes for a preparation: steps under the microscope, look-alikes, more questions."""
+    e = PREP_EXTRA.get(str(pid)) or {}
+    return e.get("ru" if lang == "ru" else "uz") or {}
+
+
+# Full legends for the scheme pictures (built by build_ru.py from the Mini App's js/data_schemes_fix.js)
+SCHEME_FIX_PATH = os.path.join(BOT_DIR, "bot_scheme_fix.json")
+SCHEME_FIX = {}
+if os.path.exists(SCHEME_FIX_PATH):
+    with open(SCHEME_FIX_PATH, "r", encoding="utf-8") as f:
+        SCHEME_FIX = json.load(f)
+
+# Russian atlas pages (Yushkantseva) per preparation id; preps without a matching page keep the Uzbek atlas.
+ATLAS_RU_PATH = os.path.join(BOT_DIR, "atlas_ru_map.json")
+ATLAS_RU = {}
+if os.path.exists(ATLAS_RU_PATH):
+    with open(ATLAS_RU_PATH, "r", encoding="utf-8") as f:
+        ATLAS_RU = json.load(f)
+
+
+def scheme_answer(s: dict, lang: str) -> str:
+    """The scheme answer in the user's language: the full legend when there is one, else the old text."""
+    key = "ru" if lang == "ru" else "uz"
+    fix = SCHEME_FIX.get(str(s.get("id"))) or {}
+    if fix.get(key):
+        return fix[key]
+    ans = (s.get("answer_ru_clean") or s.get("answer_cyr_clean")) if lang == "ru" else s.get("answer_uz_clean")
+    return localize_txt(ans or s.get("answer_clean", ""), lang)
+
+
 def R(item: dict, field: str, lang: str):
     """The Russian version of a field when the user reads in Russian, otherwise the original."""
     if lang == "ru" and item.get(field + "_ru"):
@@ -478,6 +516,15 @@ async def send_preparation(chat_id: int, pid: int, mode: str = "micro", lang: st
     # Choose image
     img_rel = p.get("micro_image") if mode == "micro" else p.get("atlas_image")
     img_path = os.path.join(APP_DIR, img_rel)
+    if mode == "micro" and not os.path.exists(img_path) and p.get("atlas_image"):
+        # No microscope photo for this slide yet (e.g. 31, 51): show the atlas picture instead.
+        img_path = os.path.join(APP_DIR, p["atlas_image"])
+        mode = "atlas"
+    if mode == "atlas" and lang == "ru":
+        # Russian atlas page (Yushkantseva) for Russian-speaking students, when there is a matching one.
+        ru_rel = ATLAS_RU.get(str(p["id"]))
+        if ru_rel and os.path.exists(os.path.join(BOT_DIR, ru_rel)):
+            img_path = os.path.join(BOT_DIR, ru_rel)
 
     caption = f"🔬 <b>{t('btn_preps', lang).split()[0]} #{p['id']} / {len(PREPARATIONS)}</b>\n"
     caption += f"🧫 <b>{name}</b>\n"
@@ -536,11 +583,12 @@ async def send_scheme(chat_id: int, sid: int, show_answer: bool = False, lang: s
         await ADMIN.send_locked(chat_id, "s", sid, lang)
         return
 
-    title = s.get("title_uz") if lang == "uz" else s.get("title_cyr")
-    title = localize_txt(title or s.get("title", ""), lang)
-
-    question = s.get("question_uz") if lang == "uz" else s.get("question_cyr")
-    question = localize_txt(question or s.get("question", ""), lang)
+    if lang == "ru":
+        title = s.get("title_ru") or s.get("title_cyr") or s.get("title", "")
+        question = s.get("question_ru") or s.get("question_cyr") or s.get("question", "")
+    else:
+        title = localize_txt(s.get("title_uz") or s.get("title", ""), lang)
+        question = localize_txt(s.get("question_uz") or s.get("question", ""), lang)
 
     cat = localize_txt(s.get("category", ""), lang)
 
@@ -556,7 +604,9 @@ async def send_scheme(chat_id: int, sid: int, show_answer: bool = False, lang: s
     kb = get_scheme_kb(sid, show_answer, lang)
 
     if not show_answer:
-        caption += "\n💡 <i>Sxemadagi 1, 2, 3... raqamlarni aniqlang va javobni tekshirish uchun quyidagi tugmani bosing.</i>"
+        hint = L("Sxemadagi 1, 2, 3... raqamlarni aniqlang va javobni tekshirish uchun quyidagi tugmani bosing.",
+                 "Определите обозначения 1, 2, 3... на схеме и нажмите кнопку ниже, чтобы проверить ответ.", lang)
+        caption += f"\n💡 <i>{hint}</i>"
 
     if os.path.exists(img_path):
         photo = FSInputFile(img_path)
@@ -565,8 +615,7 @@ async def send_scheme(chat_id: int, sid: int, show_answer: bool = False, lang: s
         await bot.send_message(chat_id, caption, reply_markup=kb, parse_mode=ParseMode.HTML)
 
     if show_answer:
-        ans = s.get("answer_uz_clean") if lang == "uz" else s.get("answer_cyr_clean")
-        ans = localize_txt(ans or s.get("answer_clean", ""), lang)
+        ans = scheme_answer(s, lang)
         ans_msg = f"🎯 <b>#{sid}. {title} — {t('show_structures', lang)}:</b>\n\n{ans}"
         chunks = split_message(ans_msg, limit=3900)
         for chunk in chunks:
@@ -780,6 +829,12 @@ async def handle_callbacks(callback: CallbackQuery):
                 msg = f"📝 <b>#{pid}. {R(p, 'name', lang)} — {t('show_layers', lang)}:</b>\n\n{layers}"
                 if desc:
                     msg += f"\n\n📖 <i>{L('Atlas tavsifi', 'Описание в атласе', lang)}:</i>\n{desc}"
+                ex = prep_extra(pid, lang)
+                if ex.get("steps"):
+                    msg += f"\n\n🔬 <b>{L('Mikroskopda qanday topiladi', 'Как найти под микроскопом', lang)}:</b>\n{ex['steps']}"
+                if ex.get("diff"):
+                    diff_title = L("O'xshash preparatlardan farqi", "Отличие от похожих препаратов", lang)
+                    msg += f"\n\n🎯 <b>{diff_title}:</b>\n{ex['diff']}"
                 chunks = split_message(msg, limit=3900)
                 for chunk in chunks:
                     await bot.send_message(chat_id, chunk, parse_mode=ParseMode.HTML)
@@ -792,6 +847,9 @@ async def handle_callbacks(callback: CallbackQuery):
             if p:
                 qa = localize_txt(R(p, "exam_questions", lang), lang)
                 msg = f"❓ <b>#{pid}. {R(p, 'name', lang)} — {t('show_exam_qa', lang)}:</b>\n\n{qa}"
+                extra_qa = prep_extra(pid, lang).get("qa")
+                if extra_qa:
+                    msg += f"\n{extra_qa}"
                 chunks = split_message(msg, limit=3900)
                 for chunk in chunks:
                     await bot.send_message(chat_id, chunk, parse_mode=ParseMode.HTML)
@@ -810,9 +868,11 @@ async def handle_callbacks(callback: CallbackQuery):
             if show == "1":
                 s = SCHEMES.get(int(sid))
                 if s:
-                    ans = s.get("answer_uz_clean") if lang == "uz" else s.get("answer_cyr_clean")
-                    ans = localize_txt(ans or s.get("answer_clean", ""), lang)
-                    title = localize_txt(s.get("title_uz") or s.get("title", ""), lang)
+                    ans = scheme_answer(s, lang)
+                    if lang == "ru":
+                        title = s.get("title_ru") or s.get("title", "")
+                    else:
+                        title = localize_txt(s.get("title_uz") or s.get("title", ""), lang)
                     msg = f"🎯 <b>#{sid}. {title} — {t('show_structures', lang)}:</b>\n\n{ans}"
                     chunks = split_message(msg, limit=3900)
                     for chunk in chunks:
